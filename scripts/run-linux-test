@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+binary=$1
+shift
+exec docker run --rm --platform linux/arm64 --network none -e LLVM_PROFILE_FILE \
+    -v "$PWD:$PWD" -w "$PWD" --entrypoint "$binary" alpine:3.22 "$@"

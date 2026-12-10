@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+target=aarch64-unknown-linux-musl
+case $(uname -s) in
+    Darwin)
+        export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUNNER="$PWD/scripts/run-linux-test"
+        ;;
+esac
+export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld
+exec cargo llvm-cov --locked --target "$target" --fail-under-lines 100 \
+    --fail-under-functions 100 --fail-under-regions 100 --show-missing-lines -- --test-threads=1

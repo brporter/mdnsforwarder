@@ -1,0 +1,12 @@
+[package]
+name = "mdnsforwarder"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+nix = { version = "0.32.0", features = ["poll"] }
+signal-hook = "0.4.6"
+socket2 = { version = "0.6.5", features = ["all"] }
+
+[dev-dependencies]
+libc = "0.2.191"
