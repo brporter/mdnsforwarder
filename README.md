@@ -36,3 +36,21 @@ Run `systemctl daemon-reload` and `systemctl enable --now mdnsforwarder` as root
 ## Unit tests and coverage
 
 Run `scripts/coverage` on Apple Silicon with Docker running, or on ARM64 Linux. Install the target above, the Rust `llvm-tools-preview` component, and `cargo-llvm-cov` first. The command runs the ARM64 Linux unit tests and enforces 100% line, function, and region coverage of the application. On macOS the tests run in an isolated Linux container. Tests exercise real UDP sockets, legacy and multicast forwarding, local publishers, malformed inputs, bounded state, and OS error handling. Failure tests use per-thread Linux seccomp rules to return errors from socket calls.
+
+## Integration tests
+
+Run `scripts/integration-test` on ARM64 Linux or Apple Silicon with Python 3,
+Docker Compose, and the Rust target above. The script builds the release
+binary and runs two relays, a router, and two Avahi hosts on separate Docker
+bridges. Keep 10.88.1.0/24 and 10.88.2.0/24 free in Docker. The containers
+use NET_ADMIN to configure routes and simulate network faults. The script
+removes the containers and networks on exit.
+
+The suite checks discovery in both directions, HTTP access, service updates
+and withdrawal, concurrent clients, duplicate packets, peer recovery and
+network disruption. It also checks memory and open file counts after 30
+seconds of sustained queries. For a longer run, use
+`LOAD_SECONDS=3600 scripts/integration-test`.
+
+GitHub Actions runs both suites on every pull request. To run them manually,
+select **Actions → Tests → Run workflow** once the workflow is on main.
