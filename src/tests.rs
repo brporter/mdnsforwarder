@@ -298,3 +298,110 @@ mod failures {
         deny(libc::SYS_sendto, None, || assert!(r.step(500).is_err()));
     }
 }
+
+fn test_pair(port: u16) -> (Relay, UdpSocket) {
+    let local = ip("127.5.0.1");
+    let remote = ip("127.5.1.1");
+    let relay = Relay::open(local, remote, port).unwrap();
+    let peer = UdpSocket::bind(endpoint(remote, PEER)).unwrap();
+    peer.connect(endpoint(local, PEER)).unwrap();
+    (relay, peer)
+}
+
+fn assert_quiet(socket: &UdpSocket) {
+    socket.set_nonblocking(true).unwrap();
+    let error = socket.recv(&mut [0; 1]).unwrap_err();
+    socket.set_nonblocking(false).unwrap();
+    assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
+}
+
+fn address_answer(host: u8, ttl: u32) -> Vec<u8> {
+    let mut data = b"\x12\x34\x84\0\0\0\0\x01\0\0\0\0\x04test\x05local\0\0\x01\0\x01".to_vec();
+    data.extend(ttl.to_be_bytes());
+    data.extend([0, 4, 192, 168, 1, host]);
+    data
+}
+
+#[test]
+fn goodbye_and_identical_copies() {
+    let (mut relay, peer) = test_pair(18553);
+    let now = Instant::now();
+    let local = endpoint(relay.local, relay.group.port());
+    let mut goodbye = address_answer(5, 0);
+    let expected = frame(MULTICAST, 0, &goodbye);
+
+    relay.peer_packet(&expected, now).unwrap();
+    relay
+        .local_packet(endpoint(ip("127.5.0.2"), local.port()), &mut goodbye, now)
+        .unwrap();
+    assert_eq!(receive(&peer), expected);
+
+    // Consume one echo. A subsequent identical local publication must pass.
+    relay.local_packet(local, &mut goodbye, now).unwrap();
+    assert_quiet(&peer);
+    relay.local_packet(local, &mut goodbye, now).unwrap();
+    assert_eq!(receive(&peer), expected);
+}
+
+#[test]
+fn concurrent_legacy_replies() {
+    let (mut relay, peer) = test_pair(19553);
+    let now = Instant::now();
+    let clients = [1, 2].map(|token| {
+        let socket = UdpSocket::bind(endpoint(relay.local, 0)).unwrap();
+        relay
+            .local_packet(socket.local_addr().unwrap(), &mut query(), now)
+            .unwrap();
+        assert_eq!(receive(&peer), frame(LEGACY_QUERY, token, &query()));
+        socket
+    });
+
+    // Both clients used the same DNS ID. Only the token distinguishes them.
+    for (token, host) in [(2, 6), (1, 7), (2, 8)] {
+        let answer = address_answer(host, 10);
+        relay
+            .peer_packet(&frame(LEGACY_REPLY, token, &answer), now)
+            .unwrap();
+        assert_eq!(receive(&clients[token as usize - 1]), answer);
+    }
+
+    relay.expire(now + WINDOW);
+    relay
+        .peer_packet(
+            &frame(LEGACY_REPLY, 1, &address_answer(9, 10)),
+            now + WINDOW,
+        )
+        .unwrap();
+    for client in clients {
+        assert_quiet(&client);
+    }
+}
+
+#[test]
+fn legacy_limits_and_reuse() {
+    let (mut relay, peer) = test_pair(20553);
+    let now = Instant::now();
+    let client = endpoint(ip("127.5.0.2"), 50000);
+    for token in 1..=LIMIT as u32 {
+        relay.local_packet(client, &mut query(), now).unwrap();
+        assert_eq!(receive(&peer), frame(LEGACY_QUERY, token, &query()));
+        relay
+            .peer_packet(&frame(LEGACY_QUERY, token, &query()), now)
+            .unwrap();
+    }
+
+    let extra = frame(LEGACY_QUERY, LIMIT as u32 + 1, &query());
+    relay.local_packet(client, &mut query(), now).unwrap();
+    relay.peer_packet(&extra, now).unwrap();
+    assert_quiet(&peer);
+    assert_eq!(relay.clients.len(), LIMIT);
+    assert_eq!(relay.pending.len(), LIMIT);
+    assert!(relay.pending.contains_key(&1));
+
+    let later = now + WINDOW;
+    relay.expire(later);
+    relay.local_packet(client, &mut query(), later).unwrap();
+    assert_eq!(receive(&peer), extra);
+    relay.peer_packet(&extra, later).unwrap();
+    assert_eq!(relay.pending.len(), 1);
+}

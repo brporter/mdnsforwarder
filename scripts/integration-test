@@ -1,0 +1,13 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+target=aarch64-unknown-linux-musl
+export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld
+cargo build --locked --release --target "$target"
+export RELAY_BINARY="$PWD/target/$target/release/mdnsforwarder"
+export COMPOSE_PROJECT_NAME="mdns-test-$$"
+cd tests/integration
+docker build -t mdnsforwarder-test .
+trap 'docker compose down --timeout 1 --volumes' EXIT
+docker compose up -d
+python3 -u scenarios.py
